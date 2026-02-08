@@ -4,12 +4,8 @@ from __future__ import print_function
 import time
 import argparse
 import numpy as np
-import copy
-import sys
-import os
-
-# Add parent directory to path for imports
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+import pickle
+import matplotlib.pyplot as plt
 
 import torch
 import torch.nn.functional as F
@@ -18,19 +14,27 @@ from tqdm import tqdm
 
 from pygcn.utils import encode_onehot, accuracy, sparse_mx_to_torch_sparse_tensor
 from pygcn.models import GCN
-
 import scipy.sparse as sp
 
 
-def load_data_with_options(path="./data/cora/", dataset="cora", add_self_loop=True, normalization='symmetric'):
+# 设置随机种子以保证可复现性
+def set_seed(seed=42):
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed(seed)
+
+
+# 加载数据（支持不同归一化方式）
+def load_data_ablation(path="./data/cora/", dataset="cora", add_self_loop=True, normalization='left'):
     """
-    Load citation network dataset with options for self-loop and normalization
+    Load citation network dataset with ablation options
     
     Args:
-        path: data path
-        dataset: dataset name
-        add_self_loop: whether to add self-loop
-        normalization: 'symmetric' (D^-0.5 A D^-0.5), 'left' (D^-1 A), or None
+        add_self_loop: 是否添加自环
+        normalization: 'left' (左归一化 D^-1 A), 
+                       'symmetric' (对称归一化 D^-0.5 A D^-0.5),
+                       'none' (不归一化)
     """
     print(f'Loading {dataset} dataset... (self_loop={add_self_loop}, normalization={normalization})')
 
@@ -53,22 +57,20 @@ def load_data_with_options(path="./data/cora/", dataset="cora", add_self_loop=Tr
     # build symmetric adjacency matrix
     adj = adj + adj.T.multiply(adj.T > adj) - adj.multiply(adj.T > adj)
 
-    # Normalize features (row-normalize)
-    features = normalize_left(features)
-
-    # Add self-loop if specified
+    # 特征归一化 (行归一化)
+    features = normalize_features(features)
+    
+    # 根据配置处理邻接矩阵
     if add_self_loop:
         adj = adj + sp.eye(adj.shape[0])
-
-    # Apply normalization
+    
+    # 邻接矩阵归一化
     if normalization == 'symmetric':
-        # D^-0.5 A D^-0.5 (symmetric normalization)
-        adj = normalize_symmetric(adj)
+        adj = normalize_adj_symmetric(adj)
     elif normalization == 'left':
-        # D^-1 A (left normalization / random walk)
-        adj = normalize_left(adj)
-    elif normalization is None:
-        pass  # No normalization
+        adj = normalize_adj_left(adj)
+    elif normalization == 'none':
+        pass  # 不归一化
     else:
         raise ValueError(f"Unknown normalization: {normalization}")
 
@@ -87,17 +89,8 @@ def load_data_with_options(path="./data/cora/", dataset="cora", add_self_loop=Tr
     return adj, features, labels, idx_train, idx_val, idx_test
 
 
-def normalize_symmetric(mx):
-    """Symmetric normalization: D^-0.5 A D^-0.5"""
-    rowsum = np.array(mx.sum(1))
-    r_inv_sqrt = np.power(rowsum, -0.5).flatten()
-    r_inv_sqrt[np.isinf(r_inv_sqrt)] = 0.
-    r_mat_inv_sqrt = sp.diags(r_inv_sqrt)
-    return r_mat_inv_sqrt.dot(mx).dot(r_mat_inv_sqrt)
-
-
-def normalize_left(mx):
-    """Left normalization: D^-1 A"""
+def normalize_features(mx):
+    """Row-normalize sparse matrix (用于特征)"""
     rowsum = np.array(mx.sum(1))
     r_inv = np.power(rowsum, -1).flatten()
     r_inv[np.isinf(r_inv)] = 0.
@@ -106,247 +99,431 @@ def normalize_left(mx):
     return mx
 
 
-def train_epoch(model, optimizer, features, adj, labels, idx_train, idx_val):
-    """Train for one epoch"""
-    model.train()
-    optimizer.zero_grad()
-    output = model(features, adj)
-    loss_train = F.nll_loss(output[idx_train], labels[idx_train])
-    acc_train = accuracy(output[idx_train], labels[idx_train])
-    loss_train.backward()
-    optimizer.step()
-
-    # Validation
-    model.eval()
-    with torch.no_grad():
-        output = model(features, adj)
-        loss_val = F.nll_loss(output[idx_val], labels[idx_val])
-        acc_val = accuracy(output[idx_val], labels[idx_val])
-
-    return loss_train.item(), acc_train.item(), loss_val.item(), acc_val.item()
-
-
-def test_model(model, features, adj, labels, idx_test):
-    """Test the model"""
-    model.eval()
-    with torch.no_grad():
-        output = model(features, adj)
-        loss_test = F.nll_loss(output[idx_test], labels[idx_test])
-        acc_test = accuracy(output[idx_test], labels[idx_test])
-    return loss_test.item(), acc_test.item()
-
-
-def run_experiment(config, seed=42):
+def normalize_adj_symmetric(adj):
     """
-    Run a single experiment with given configuration
+    对称归一化: D^-0.5 A D^-0.5
+    这是GCN论文中使用的标准归一化方式
+    """
+    adj = sp.coo_matrix(adj)
+    rowsum = np.array(adj.sum(1))
+    d_inv_sqrt = np.power(rowsum, -0.5).flatten()
+    d_inv_sqrt[np.isinf(d_inv_sqrt)] = 0.
+    d_mat_inv_sqrt = sp.diags(d_inv_sqrt)
+    # D^-0.5 A D^-0.5
+    return d_mat_inv_sqrt.dot(adj).dot(d_mat_inv_sqrt).tocoo()
+
+
+def normalize_adj_left(adj):
+    """
+    左归一化: D^-1 A
+    仅对行进行归一化
+    """
+    adj = sp.coo_matrix(adj)
+    rowsum = np.array(adj.sum(1))
+    d_inv = np.power(rowsum, -1).flatten()
+    d_inv[np.isinf(d_inv)] = 0.
+    d_mat_inv = sp.diags(d_inv)
+    return d_mat_inv.dot(adj).tocoo()
+
+
+class GCNTrainer:
+    """GCN训练器，支持消融实验"""
     
-    Args:
-        config: dict with keys - add_self_loop, normalization, epochs, lr, weight_decay, hidden, dropout
-    Returns:
-        dict with training history and final test results
-    """
-    # Set random seeds for reproducibility
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed(seed)
+    def __init__(self, adj, features, labels, idx_train, idx_val, idx_test, 
+                 hidden=16, dropout=0.5, lr=0.01, weight_decay=5e-4, 
+                 epochs=200, early_stopping=None, cuda=False):
+        self.adj = adj
+        self.features = features
+        self.labels = labels
+        self.idx_train = idx_train
+        self.idx_val = idx_val
+        self.idx_test = idx_test
+        self.epochs = epochs
+        self.early_stopping = early_stopping
+        self.cuda = cuda
+        
+        # 模型
+        self.model = GCN(nfeat=features.shape[1],
+                        nhid=hidden,
+                        nclass=labels.max().item() + 1,
+                        dropout=dropout)
+        
+        self.optimizer = optim.Adam(self.model.parameters(),
+                                   lr=lr, weight_decay=weight_decay)
+        
+        if self.cuda:
+            self.model.cuda()
+            self.features = self.features.cuda()
+            self.adj = self.adj.cuda()
+            self.labels = self.labels.cuda()
+            self.idx_train = self.idx_train.cuda()
+            self.idx_val = self.idx_val.cuda()
+            self.idx_test = self.idx_test.cuda()
+        
+        # 记录训练历史
+        self.history = {
+            'train_loss': [],
+            'train_acc': [],
+            'val_loss': [],
+            'val_acc': []
+        }
+        
+    def train_epoch(self):
+        t = time.time()
+        self.model.train()
+        self.optimizer.zero_grad()
+        output = self.model(self.features, self.adj)
+        loss_train = F.nll_loss(output[self.idx_train], self.labels[self.idx_train])
+        acc_train = accuracy(output[self.idx_train], self.labels[self.idx_train])
+        loss_train.backward()
+        self.optimizer.step()
+        return loss_train.item(), acc_train.item(), time.time() - t
+    
+    def validate(self):
+        self.model.eval()
+        with torch.no_grad():
+            output = self.model(self.features, self.adj)
+            loss_val = F.nll_loss(output[self.idx_val], self.labels[self.idx_val])
+            acc_val = accuracy(output[self.idx_val], self.labels[self.idx_val])
+        return loss_val.item(), acc_val.item()
+    
+    def test(self):
+        self.model.eval()
+        with torch.no_grad():
+            output = self.model(self.features, self.adj)
+            loss_test = F.nll_loss(output[self.idx_test], self.labels[self.idx_test])
+            acc_test = accuracy(output[self.idx_test], self.labels[self.idx_test])
+        return loss_test.item(), acc_test.item()
+    
+    def fit(self, verbose=True):
+        """训练模型，使用tqdm显示进度"""
+        best_val_acc = 0
+        best_epoch = 0
+        patience_counter = 0
+        
+        pbar = tqdm(range(self.epochs), desc="Training", disable=not verbose)
+        
+        for epoch in pbar:
+            loss_train, acc_train, train_time = self.train_epoch()
+            loss_val, acc_val = self.validate()
+            
+            # 记录历史
+            self.history['train_loss'].append(loss_train)
+            self.history['train_acc'].append(acc_train)
+            self.history['val_loss'].append(loss_val)
+            self.history['val_acc'].append(acc_val)
+            
+            # 更新进度条
+            pbar.set_postfix({
+                'train_loss': f'{loss_train:.4f}',
+                'train_acc': f'{acc_train:.4f}',
+                'val_acc': f'{acc_val:.4f}'
+            })
+            
+            # Early stopping
+            if self.early_stopping is not None:
+                if acc_val > best_val_acc:
+                    best_val_acc = acc_val
+                    best_epoch = epoch
+                    patience_counter = 0
+                    # 保存最佳模型
+                    self.best_model_state = {k: v.cpu().clone() for k, v in self.model.state_dict().items()}
+                else:
+                    patience_counter += 1
+                    
+                if patience_counter >= self.early_stopping:
+                    if verbose:
+                        pbar.write(f'Early stopping at epoch {epoch+1}')
+                    break
+            else:
+                # 没有early stopping，记录最后一轮
+                if acc_val > best_val_acc:
+                    best_val_acc = acc_val
+                    best_epoch = epoch
+                    self.best_model_state = {k: v.cpu().clone() for k, v in self.model.state_dict().items()}
+        
+        # 恢复最佳模型
+        if hasattr(self, 'best_model_state'):
+            self.model.load_state_dict(self.best_model_state)
+            if self.cuda:
+                self.model.cuda()
+        
+        # 测试
+        loss_test, acc_test = self.test()
+        
+        return {
+            'best_epoch': best_epoch,
+            'best_val_acc': best_val_acc,
+            'test_loss': loss_test,
+            'test_acc': acc_test,
+            'history': self.history
+        }
 
-    # Load data with specific configuration
-    adj, features, labels, idx_train, idx_val, idx_test = load_data_with_options(
-        add_self_loop=config['add_self_loop'],
-        normalization=config['normalization']
+
+def run_ablation_study(seed=42, cuda=False):
+    """运行消融实验
+    
+    基线: 对称归一化 + self-loop (GCN论文标准设置)
+    消融对比:
+    1. 对称归一化 + 无self-loop (测试self-loop的影响)
+    2. 左归一化 + self-loop (测试归一化方式的影响)
+    """
+    
+    # 统一的训练配置（与原始代码一致）
+    config = {
+        'hidden': 16,
+        'dropout': 0.5,
+        'lr': 0.01,
+        'weight_decay': 5e-4,
+        'epochs': 200,
+        'early_stopping': None  # 不使用early stopping，与原始代码一致
+    }
+    
+    print("=" * 80)
+    print("GCN消融实验")
+    print("=" * 80)
+    print(f"训练配置: {config}")
+    print("=" * 80)
+    
+    results = {}
+    
+    # 实验1: 基线 - 对称归一化 + self-loop (GCN论文标准)
+    print("\n[实验1] 基线 - 对称归一化 + self-loop (D^-0.5 A D^-0.5)")
+    print("-" * 80)
+    set_seed(seed)
+    adj, features, labels, idx_train, idx_val, idx_test = load_data_ablation(
+        add_self_loop=True, normalization='symmetric'
     )
-
-    # Move to GPU if available
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    model = GCN(nfeat=features.shape[1],
-                nhid=config['hidden'],
-                nclass=labels.max().item() + 1,
-                dropout=config['dropout']).to(device)
+    trainer = GCNTrainer(adj, features, labels, idx_train, idx_val, idx_test,
+                        cuda=cuda, **config)
+    results['baseline'] = trainer.fit(verbose=True)
+    print(f"测试结果 - Loss: {results['baseline']['test_loss']:.4f}, "
+          f"Accuracy: {results['baseline']['test_acc']:.4f}")
     
-    adj = adj.to(device)
-    features = features.to(device)
-    labels = labels.to(device)
-    idx_train = idx_train.to(device)
-    idx_val = idx_val.to(device)
-    idx_test = idx_test.to(device)
+    # 实验2: 对称归一化 + 无self-loop (消融self-loop)
+    print("\n[实验2] 对称归一化 + 无self-loop (消融self-loop)")
+    print("-" * 80)
+    set_seed(seed)
+    adj, features, labels, idx_train, idx_val, idx_test = load_data_ablation(
+        add_self_loop=False, normalization='symmetric'
+    )
+    trainer = GCNTrainer(adj, features, labels, idx_train, idx_val, idx_test,
+                        cuda=cuda, **config)
+    results['no_self_loop'] = trainer.fit(verbose=True)
+    print(f"测试结果 - Loss: {results['no_self_loop']['test_loss']:.4f}, "
+          f"Accuracy: {results['no_self_loop']['test_acc']:.4f}")
+    
+    # 实验3: 左归一化 + self-loop (消融归一化方式)
+    print("\n[实验3] 左归一化 + self-loop (消融归一化方式)")
+    print("-" * 80)
+    set_seed(seed)
+    adj, features, labels, idx_train, idx_val, idx_test = load_data_ablation(
+        add_self_loop=True, normalization='left'
+    )
+    trainer = GCNTrainer(adj, features, labels, idx_train, idx_val, idx_test,
+                        cuda=cuda, **config)
+    results['left_norm'] = trainer.fit(verbose=True)
+    print(f"测试结果 - Loss: {results['left_norm']['test_loss']:.4f}, "
+          f"Accuracy: {results['left_norm']['test_acc']:.4f}")
+    
+    # 实验4: 有self-loop + 无归一化 (额外对比)
+    print("\n[实验4] 无归一化 + self-loop (额外对比)")
+    print("-" * 80)
+    set_seed(seed)
+    adj, features, labels, idx_train, idx_val, idx_test = load_data_ablation(
+        add_self_loop=True, normalization='none'
+    )
+    trainer = GCNTrainer(adj, features, labels, idx_train, idx_val, idx_test,
+                        cuda=cuda, **config)
+    results['no_norm'] = trainer.fit(verbose=True)
+    print(f"测试结果 - Loss: {results['no_norm']['test_loss']:.4f}, "
+          f"Accuracy: {results['no_norm']['test_acc']:.4f}")
+    
+    return results, config
 
-    optimizer = optim.Adam(model.parameters(),
-                           lr=config['lr'],
-                           weight_decay=config['weight_decay'])
 
-    # Training history
-    history = {
-        'train_loss': [],
-        'train_acc': [],
-        'val_loss': [],
-        'val_acc': []
+def plot_results(results, save_path='ablation_curves.png'):
+    """绘制训练曲线对比图"""
+    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+    
+    colors = {
+        'baseline': '#1f77b4',
+        'no_self_loop': '#ff7f0e',
+        'left_norm': '#2ca02c',
+        'no_norm': '#d62728'
     }
-
-    # Early stopping setup
-    best_val_acc = 0
-    best_model_state = None
-    patience = 50
-    patience_counter = 0
-
-    # Training loop with tqdm
-    pbar = tqdm(range(config['epochs']), desc=f"Training ({config['name']})")
-    for epoch in pbar:
-        loss_train, acc_train, loss_val, acc_val = train_epoch(
-            model, optimizer, features, adj, labels, idx_train, idx_val
-        )
-
-        # Record history
-        history['train_loss'].append(loss_train)
-        history['train_acc'].append(acc_train)
-        history['val_loss'].append(loss_val)
-        history['val_acc'].append(acc_val)
-
-        # Early stopping check
-        if acc_val > best_val_acc:
-            best_val_acc = acc_val
-            best_model_state = copy.deepcopy(model.state_dict())
-            patience_counter = 0
-        else:
-            patience_counter += 1
-
-        # Update progress bar
-        pbar.set_postfix({
-            'train_loss': f'{loss_train:.4f}',
-            'train_acc': f'{acc_train:.4f}',
-            'val_acc': f'{acc_val:.4f}',
-            'best_val': f'{best_val_acc:.4f}'
-        })
-
-        if patience_counter >= patience:
-            print(f"\nEarly stopping at epoch {epoch + 1}")
-            break
-
-    # Load best model and test
-    model.load_state_dict(best_model_state)
-    loss_test, acc_test = test_model(model, features, adj, labels, idx_test)
-
-    return {
-        'history': history,
-        'test_loss': loss_test,
-        'test_acc': acc_test,
-        'best_val_acc': best_val_acc,
-        'final_epoch': len(history['train_loss'])
+    
+    labels = {
+        'baseline': 'Baseline (symmetric + self-loop)',
+        'no_self_loop': 'No self-loop (symmetric)',
+        'left_norm': 'Left norm (+self-loop)',
+        'no_norm': 'No normalization (+self-loop)'
     }
+    
+    # 训练损失
+    ax = axes[0, 0]
+    for key in results:
+        epochs = range(1, len(results[key]['history']['train_loss']) + 1)
+        ax.plot(epochs, results[key]['history']['train_loss'], 
+                color=colors[key], label=labels[key], linewidth=2)
+    ax.set_xlabel('Epoch')
+    ax.set_ylabel('Training Loss')
+    ax.set_title('Training Loss Curves')
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+    
+    # 训练准确率
+    ax = axes[0, 1]
+    for key in results:
+        epochs = range(1, len(results[key]['history']['train_acc']) + 1)
+        ax.plot(epochs, results[key]['history']['train_acc'], 
+                color=colors[key], label=labels[key], linewidth=2)
+    ax.set_xlabel('Epoch')
+    ax.set_ylabel('Training Accuracy')
+    ax.set_title('Training Accuracy Curves')
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+    
+    # 验证损失
+    ax = axes[1, 0]
+    for key in results:
+        epochs = range(1, len(results[key]['history']['val_loss']) + 1)
+        ax.plot(epochs, results[key]['history']['val_loss'], 
+                color=colors[key], label=labels[key], linewidth=2)
+    ax.set_xlabel('Epoch')
+    ax.set_ylabel('Validation Loss')
+    ax.set_title('Validation Loss Curves')
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+    
+    # 验证准确率
+    ax = axes[1, 1]
+    for key in results:
+        epochs = range(1, len(results[key]['history']['val_acc']) + 1)
+        ax.plot(epochs, results[key]['history']['val_acc'], 
+                color=colors[key], label=labels[key], linewidth=2)
+    ax.set_xlabel('Epoch')
+    ax.set_ylabel('Validation Accuracy')
+    ax.set_title('Validation Accuracy Curves')
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    print(f"\n训练曲线已保存至: {save_path}")
+    plt.close()
 
 
-def print_results_table(results):
-    """Print results in a formatted table"""
-    print("\n" + "="*80)
-    print("消融实验结果汇总 (Ablation Study Results)")
-    print("="*80)
-    print(f"{'实验配置':<30} {'验证集准确率':<15} {'测试集准确率':<15} {'训练轮数':<10}")
-    print("-"*80)
+def print_summary_table(results, config):
+    """打印消融实验总结表格"""
+    print("\n" + "=" * 100)
+    print("GCN消融实验总结")
+    print("=" * 100)
+    print(f"基线: 对称归一化 (D^-0.5 A D^-0.5) + Self-loop")
+    print(f"训练配置: hidden={config['hidden']}, dropout={config['dropout']}, "
+          f"lr={config['lr']}, weight_decay={config['weight_decay']}, "
+          f"epochs={config['epochs']}, early_stopping={config['early_stopping']}")
+    print("-" * 100)
     
-    for name, result in results.items():
-        print(f"{name:<30} {result['best_val_acc']:<15.4f} {result['test_acc']:<15.4f} {result['final_epoch']:<10}")
+    # 表头
+    print(f"{'实验设置':<45} {'Best Epoch':<12} {'Val Acc':<12} {'Test Loss':<12} {'Test Acc':<12}")
+    print("-" * 100)
     
-    print("="*80)
+    # 数据行
+    exp_names = {
+        'baseline': 'Baseline (symmetric + self-loop)',
+        'no_self_loop': 'No self-loop (symmetric)',
+        'left_norm': 'Left norm (+self-loop)',
+        'no_norm': 'No normalization (+self-loop)'
+    }
+    
+    for key in ['baseline', 'no_self_loop', 'left_norm', 'no_norm']:
+        r = results[key]
+        marker = " ★" if key == 'baseline' else ""
+        print(f"{exp_names[key]:<45} {r['best_epoch']+1:<12} "
+              f"{r['best_val_acc']:<12.4f} {r['test_loss']:<12.4f} {r['test_acc']:<12.4f}{marker}")
+    
+    print("-" * 100)
+    
+    # 对比分析
+    baseline_acc = results['baseline']['test_acc']
+    print("\n对比分析 (相对于基线):")
+    print("-" * 100)
+    
+    for key in ['no_self_loop', 'left_norm', 'no_norm']:
+        diff = results[key]['test_acc'] - baseline_acc
+        diff_pct = (diff / baseline_acc) * 100 if baseline_acc > 0 else 0
+        print(f"{exp_names[key]:<45} 测试准确率变化: {diff:+.4f} ({diff_pct:+.2f}%)")
+    
+    print("=" * 100)
+    
+    # Self-loop消融分析
+    print("\n【Self-loop消融分析】")
+    print("-" * 100)
+    self_loop_diff = results['baseline']['test_acc'] - results['no_self_loop']['test_acc']
+    print(f"添加self-loop带来的提升: {self_loop_diff:+.4f}")
+    if self_loop_diff > 0:
+        print("  → Self-loop有助于模型性能提升")
+        print(f"    原因: Self-loop允许节点保留自身特征，避免过平滑")
+    elif self_loop_diff < -0.01:
+        print("  → Self-loop对性能有负面影响")
+    else:
+        print("  → Self-loop对性能影响不明显")
+    
+    # 归一化方式消融分析
+    print("\n【归一化方式消融分析】")
+    print("-" * 100)
+    sym_vs_left = results['baseline']['test_acc'] - results['left_norm']['test_acc']
+    sym_vs_none = results['baseline']['test_acc'] - results['no_norm']['test_acc']
+    print(f"对称归一化 vs 左归一化: {sym_vs_left:+.4f}")
+    print(f"对称归一化 vs 无归一化: {sym_vs_none:+.4f}")
+    
+    if sym_vs_left > 0:
+        print("  → 对称归一化 (D^-0.5 A D^-0.5) 优于左归一化 (D^-1 A)")
+        print("    原因: 对称归一化同时考虑入度和出度，更平衡")
+    elif sym_vs_left < 0:
+        print("  → 左归一化 (D^-1 A) 优于对称归一化 (D^-0.5 A D^-0.5)")
+    else:
+        print("  → 两种归一化方式效果相当")
+        
+    if sym_vs_none > 0:
+        print("  → 归一化操作对模型性能至关重要")
+        print("    原因: 归一化防止数值爆炸/消失，稳定训练")
+    elif sym_vs_none < 0:
+        print("  → 在此配置下，不归一化效果更好")
+    else:
+        print("  → 归一化操作对性能提升有限")
+    
+    print("=" * 100)
 
 
 def main():
-    # Standard training configuration
-    base_config = {
-        'epochs': 200,
-        'lr': 0.01,
-        'weight_decay': 5e-4,
-        'hidden': 16,
-        'dropout': 0.5
-    }
-
-    # Define all experiments
-    # 消融实验设计：
-    # 1. Self-loop 消融：对比有/无 self-loop（都使用对称归一化）
-    # 2. 归一化方式消融：对比对称归一化 vs 左归一化（都使用 self-loop）
-    experiments = [
-        {
-            'name': 'Baseline (symmetric + self-loop)',
-            'add_self_loop': True,
-            'normalization': 'symmetric',
-            **base_config
-        },
-        {
-            'name': 'No self-loop (symmetric)',
-            'add_self_loop': False,
-            'normalization': 'symmetric',
-            **base_config
-        },
-        {
-            'name': 'Left normalization + self-loop',
-            'add_self_loop': True,
-            'normalization': 'left',
-            **base_config
-        },
-    ]
-
-    # Run all experiments
-    results = {}
-    for config in experiments:
-        print(f"\n{'='*60}")
-        print(f"开始实验: {config['name']}")
-        print(f"{'='*60}")
-        
-        result = run_experiment(config)
-        results[config['name']] = result
-        
-        print(f"\n实验完成: {config['name']}")
-        print(f"  最佳验证集准确率: {result['best_val_acc']:.4f}")
-        print(f"  测试集准确率: {result['test_acc']:.4f}")
-        print(f"  实际训练轮数: {result['final_epoch']}")
-
-    # Print summary table
-    print_results_table(results)
-
-    # Detailed analysis
-    print("\n" + "="*80)
-    print("详细分析 (Detailed Analysis)")
-    print("="*80)
-
-    baseline = results['Baseline (symmetric + self-loop)']
-    no_self_loop = results['No self-loop (symmetric)']
-    left_norm = results['Left normalization + self-loop']
-
-    print("\n1. Self-loop 消融分析:")
-    print(f"   - 有 self-loop (baseline):     测试准确率 = {baseline['test_acc']:.4f}")
-    print(f"   - 无 self-loop:                测试准确率 = {no_self_loop['test_acc']:.4f}")
-    print(f"   - 差异:                        {baseline['test_acc'] - no_self_loop['test_acc']:+.4f}")
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--no-cuda', action='store_true', default=False,
+                        help='Disables CUDA training.')
+    parser.add_argument('--seed', type=int, default=42, help='Random seed.')
+    parser.add_argument('--save-results', type=str, default='ablation_results.pkl',
+                        help='Path to save results.')
+    parser.add_argument('--save-plot', type=str, default='ablation_curves.png',
+                        help='Path to save plot.')
+    args = parser.parse_args()
     
-    if baseline['test_acc'] > no_self_loop['test_acc']:
-        print("   → 结论: 添加 self-loop 提升了模型性能")
-    else:
-        print("   → 结论: 移除 self-loop 反而提升了模型性能")
-
-    print("\n2. 归一化方式消融分析:")
-    print(f"   - 对称归一化 (D^-0.5 A D^-0.5): 测试准确率 = {baseline['test_acc']:.4f}")
-    print(f"   - 左归一化 (D^-1 A):           测试准确率 = {left_norm['test_acc']:.4f}")
-    print(f"   - 差异:                        {baseline['test_acc'] - left_norm['test_acc']:+.4f}")
+    cuda = not args.no_cuda and torch.cuda.is_available()
     
-    if baseline['test_acc'] > left_norm['test_acc']:
-        print("   → 结论: 对称归一化效果更好")
-    else:
-        print("   → 结论: 左归一化效果更好")
-
-    print("\n3. 训练曲线对比:")
-    print(f"   - Baseline 最终训练准确率:     {baseline['history']['train_acc'][-1]:.4f}")
-    print(f"   - Baseline 最终验证准确率:     {baseline['history']['val_acc'][-1]:.4f}")
-    print(f"   - No self-loop 最终训练准确率: {no_self_loop['history']['train_acc'][-1]:.4f}")
-    print(f"   - No self-loop 最终验证准确率: {no_self_loop['history']['val_acc'][-1]:.4f}")
-    print(f"   - Left norm 最终训练准确率:    {left_norm['history']['train_acc'][-1]:.4f}")
-    print(f"   - Left norm 最终验证准确率:    {left_norm['history']['val_acc'][-1]:.4f}")
-
-    # Save results for plotting
-    import pickle
-    with open('ablation_results.pkl', 'wb') as f:
-        pickle.dump(results, f)
-    print("\n结果已保存到 ablation_results.pkl")
-
-    return results
+    # 运行消融实验
+    results, config = run_ablation_study(seed=args.seed, cuda=cuda)
+    
+    # 打印总结表格
+    print_summary_table(results, config)
+    
+    # 绘制训练曲线
+    plot_results(results, save_path=args.save_plot)
+    
+    # 保存结果
+    with open(args.save_results, 'wb') as f:
+        pickle.dump({'results': results, 'config': config}, f)
+    print(f"实验结果已保存至: {args.save_results}")
 
 
 if __name__ == '__main__':
-    results = main()
+    main()
