@@ -1,0 +1,52 @@
+{
+  "Adam": {
+    "test_accuracy": 0.844,
+    "test_loss": 0.7009038329124451,
+    "best_val_accuracy": 0.8233333333333334,
+    "best_val_epoch": 169,
+    "total_training_time": 0.8237309455871582,
+    "final_train_loss": 0.40113431215286255,
+    "final_val_loss": 0.6844191551208496,
+    "avg_epoch_time": 0.004099050760269165
+  },
+  "SGD": {
+    "test_accuracy": 0.309,
+    "test_loss": 1.8823634386062622,
+    "best_val_accuracy": 0.35,
+    "best_val_epoch": 25,
+    "total_training_time": 0.7167558670043945,
+    "final_train_loss": 1.8144668340682983,
+    "final_val_loss": 1.7979168891906738,
+    "avg_epoch_time": 0.0035639584064483644
+  },
+  "RMSprop": {
+    "test_accuracy": 0.828,
+    "test_loss": 0.7829558849334717,
+    "best_val_accuracy": 0.8433333333333334,
+    "best_val_epoch": 170,
+    "total_training_time": 0.7172341346740723,
+    "final_train_loss": 0.4667298495769501,
+    "final_val_loss": 0.728502631187439,
+    "avg_epoch_time": 0.0035658884048461914
+  },
+  "Adagrad": {
+    "test_accuracy": 0.334,
+    "test_loss": 1.7447212934494019,
+    "best_val_accuracy": 0.48,
+    "best_val_epoch": 74,
+    "total_training_time": 0.707507848739624,
+    "final_train_loss": 1.5957880020141602,
+    "final_val_loss": 1.6622854471206665,
+    "avg_epoch_time": 0.003518134355545044
+  },
+  "AdamW": {
+    "test_accuracy": 0.802,
+    "test_loss": 0.646426796913147,
+    "best_val_accuracy": 0.8266666666666667,
+    "best_val_epoch": 149,
+    "total_training_time": 0.7228329181671143,
+    "final_train_loss": 0.25962555408477783,
+    "final_val_loss": 0.6681247353553772,
+    "avg_epoch_time": 0.0035950660705566405
+  }
+}
