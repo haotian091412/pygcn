@@ -1,6 +1,7 @@
 import numpy as np
 import scipy.sparse as sp
 import torch
+import os
 
 
 def encode_onehot(labels):
@@ -12,7 +13,12 @@ def encode_onehot(labels):
     return labels_onehot
 
 
-def load_data(path="../data/cora/", dataset="cora"):
+def load_data(path=None, dataset="cora"):
+    if path is None:
+        # Get the directory of the current file (utils.py)
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        # Go up one level to the project root, then to data/cora/
+        path = os.path.join(os.path.dirname(current_dir), "data", "cora", "")
     """Load citation network dataset (cora only for now)"""
     print('Loading {} dataset...'.format(dataset))
 
