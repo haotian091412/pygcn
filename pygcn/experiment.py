@@ -6,6 +6,7 @@ import argparse
 import numpy as np
 import json
 import os
+import scipy.sparse as sp
 
 import torch
 import torch.nn.functional as F
@@ -77,8 +78,12 @@ if args.perturbation_type != 'none':
     elif args.perturbation_type == 'rewiring':
         perturbed_adj = local_rewiring(adj_dense, args.perturbation_strength, args.seed)
     
+    # Add self-loops and convert to sparse matrix
+    perturbed_adj = perturbed_adj + sp.eye(perturbed_adj.shape[0])
+    perturbed_adj = sp.csr_matrix(perturbed_adj)
+    
     # Normalize the perturbed adjacency matrix
-    perturbed_adj = normalize(perturbed_adj + np.eye(perturbed_adj.shape[0]))
+    perturbed_adj = normalize(perturbed_adj)
     
     # Convert back to torch sparse tensor
     adj = sparse_mx_to_torch_sparse_tensor(perturbed_adj)

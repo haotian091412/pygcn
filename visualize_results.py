@@ -21,17 +21,17 @@ FIGURES_DIR = 'figures'
 EXPERIMENTS = {
     'removal': {
         'name': '随机删边',
-        'strengths': [0.1, 0.3, 0.5],
+        'strengths': [0.02, 0.05, 0.1],
         'color': '#1f77b4'
     },
     'addition': {
         'name': '随机加边',
-        'strengths': [0.1, 0.3, 0.5],
+        'strengths': [0.02, 0.05, 0.1],
         'color': '#ff7f0e'
     },
     'rewiring': {
         'name': '局部重连',
-        'strengths': [0.1, 0.2, 0.3, 0.4],
+        'strengths': [0.02, 0.05, 0.08, 0.1],
         'color': '#2ca02c'
     }
 }
