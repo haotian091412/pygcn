@@ -1,6 +1,12 @@
 import numpy as np
 import scipy.sparse as sp
-import torch
+import tensorflow as tf
+import os
+import urllib.request
+import zipfile
+import tarfile
+
+from pygcn.datasets import load_data as load_dataset
 
 
 def encode_onehot(labels):
@@ -10,47 +16,6 @@ def encode_onehot(labels):
     labels_onehot = np.array(list(map(classes_dict.get, labels)),
                              dtype=np.int32)
     return labels_onehot
-
-
-def load_data(path="../data/cora/", dataset="cora"):
-    """Load citation network dataset (cora only for now)"""
-    print('Loading {} dataset...'.format(dataset))
-
-    idx_features_labels = np.genfromtxt("{}{}.content".format(path, dataset),
-                                        dtype=np.dtype(str))
-    features = sp.csr_matrix(idx_features_labels[:, 1:-1], dtype=np.float32)
-    labels = encode_onehot(idx_features_labels[:, -1])
-
-    # build graph
-    idx = np.array(idx_features_labels[:, 0], dtype=np.int32)
-    idx_map = {j: i for i, j in enumerate(idx)}
-    edges_unordered = np.genfromtxt("{}{}.cites".format(path, dataset),
-                                    dtype=np.int32)
-    edges = np.array(list(map(idx_map.get, edges_unordered.flatten())),
-                     dtype=np.int32).reshape(edges_unordered.shape)
-    adj = sp.coo_matrix((np.ones(edges.shape[0]), (edges[:, 0], edges[:, 1])),
-                        shape=(labels.shape[0], labels.shape[0]),
-                        dtype=np.float32)
-
-    # build symmetric adjacency matrix
-    adj = adj + adj.T.multiply(adj.T > adj) - adj.multiply(adj.T > adj)
-
-    features = normalize(features)
-    adj = normalize(adj + sp.eye(adj.shape[0]))
-
-    idx_train = range(140)
-    idx_val = range(200, 500)
-    idx_test = range(500, 1500)
-
-    features = torch.FloatTensor(np.array(features.todense()))
-    labels = torch.LongTensor(np.where(labels)[1])
-    adj = sparse_mx_to_torch_sparse_tensor(adj)
-
-    idx_train = torch.LongTensor(idx_train)
-    idx_val = torch.LongTensor(idx_val)
-    idx_test = torch.LongTensor(idx_test)
-
-    return adj, features, labels, idx_train, idx_val, idx_test
 
 
 def normalize(mx):
@@ -64,17 +29,49 @@ def normalize(mx):
 
 
 def accuracy(output, labels):
-    preds = output.max(1)[1].type_as(labels)
-    correct = preds.eq(labels).double()
-    correct = correct.sum()
-    return correct / len(labels)
+    preds = tf.argmax(output, axis=1)
+    correct = tf.equal(preds, labels)
+    correct = tf.cast(correct, tf.float32)
+    return tf.reduce_mean(correct)
 
 
-def sparse_mx_to_torch_sparse_tensor(sparse_mx):
-    """Convert a scipy sparse matrix to a torch sparse tensor."""
+def sparse_mx_to_tf_sparse_tensor(sparse_mx):
+    """Convert a scipy sparse matrix to a TensorFlow sparse tensor."""
     sparse_mx = sparse_mx.tocoo().astype(np.float32)
-    indices = torch.from_numpy(
-        np.vstack((sparse_mx.row, sparse_mx.col)).astype(np.int64))
-    values = torch.from_numpy(sparse_mx.data)
-    shape = torch.Size(sparse_mx.shape)
-    return torch.sparse.FloatTensor(indices, values, shape)
+    indices = np.vstack((sparse_mx.row, sparse_mx.col)).astype(np.int64).T
+    values = sparse_mx.data
+    shape = sparse_mx.shape
+    return tf.SparseTensor(indices=indices, values=values, dense_shape=shape)
+
+
+def download_and_extract(url, extract_path):
+    """Download and extract a dataset"""
+    if not os.path.exists(extract_path):
+        os.makedirs(extract_path)
+    
+    file_name = os.path.join(extract_path, url.split('/')[-1])
+    
+    if not os.path.exists(file_name):
+        print(f"Downloading {url}...")
+        urllib.request.urlretrieve(url, file_name)
+        print("Download complete.")
+    
+    if file_name.endswith('.zip'):
+        with zipfile.ZipFile(file_name, 'r') as zip_ref:
+            zip_ref.extractall(extract_path)
+    elif file_name.endswith('.tar.gz') or file_name.endswith('.tgz'):
+        with tarfile.open(file_name, 'r:gz') as tar_ref:
+            tar_ref.extractall(extract_path)
+
+
+def load_data(dataset="cora"):
+    """
+    Load dataset by name
+    
+    Args:
+        dataset: Name of the dataset. Options: 'cora', 'citeseer', 'pubmed', 'karate'
+    
+    Returns:
+        adj, features, labels, idx_train, idx_val, idx_test
+    """
+    return load_dataset(dataset)
