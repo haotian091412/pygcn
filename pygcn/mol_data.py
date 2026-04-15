@@ -51,28 +51,70 @@ def smiles_to_graph(smiles, add_hs=True, use_3d=False):
     if add_hs:
         mol = Chem.AddHs(mol)
     
+    num_atoms = mol.GetNumAtoms()
+    coords_generated = False
+    conf = None
+    
     if use_3d:
         try:
-            AllChem.EmbedMolecule(mol, AllChem.ETKDGv3())
-            AllChem.MMFFOptimizeMolecule(mol)
+            params = AllChem.ETKDGv3()
+            params.randomSeed = 42
+            params.useSmallRingTorsions = True
+            exit_code = AllChem.EmbedMolecule(mol, params)
+            if exit_code == 0:
+                try:
+                    AllChem.MMFFOptimizeMolecule(mol)
+                except:
+                    pass
+                if mol.GetNumConformers() > 0:
+                    coords_generated = True
         except:
+            pass
+        
+        if not coords_generated:
             try:
-                AllChem.EmbedMolecule(mol, AllChem.ETKDGv2())
+                params = AllChem.ETKDGv2()
+                params.randomSeed = 42
+                exit_code = AllChem.EmbedMolecule(mol, params)
+                if exit_code == 0 and mol.GetNumConformers() > 0:
+                    coords_generated = True
+            except:
+                pass
+        
+        if not coords_generated:
+            try:
+                AllChem.Compute2DCoords(mol)
+                coords_generated = True
             except:
                 pass
     else:
-        AllChem.Compute2DCoords(mol)
-    
-    conf = mol.GetConformer()
-    num_atoms = mol.GetNumAtoms()
+        try:
+            AllChem.Compute2DCoords(mol)
+            coords_generated = True
+        except:
+            pass
     
     atom_features = []
     coords = []
-    for i in range(num_atoms):
-        atom = mol.GetAtomWithIdx(i)
-        atom_features.append(get_atom_features(atom))
-        pos = conf.GetAtomPosition(i)
-        coords.append([pos.x, pos.y, pos.z])
+    
+    if coords_generated and mol.GetNumConformers() > 0:
+        try:
+            conf = mol.GetConformer()
+            for i in range(num_atoms):
+                atom = mol.GetAtomWithIdx(i)
+                atom_features.append(get_atom_features(atom))
+                pos = conf.GetAtomPosition(i)
+                coords.append([pos.x, pos.y, pos.z])
+        except:
+            coords_generated = False
+    
+    if not coords_generated or conf is None:
+        atom_features = []
+        coords = []
+        for i in range(num_atoms):
+            atom = mol.GetAtomWithIdx(i)
+            atom_features.append(get_atom_features(atom))
+            coords.append([0.0, 0.0, 0.0])
     
     atom_features = np.array(atom_features)
     coords = np.array(coords, dtype=np.float32)
