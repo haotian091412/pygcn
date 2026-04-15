@@ -69,28 +69,44 @@ class GCNVisualizer:
         
         print(f"Full test graph: {full_G.number_of_nodes()} nodes, {full_G.number_of_edges()} edges")
         
-        degrees = dict(full_G.degree())
-        sorted_nodes = sorted(degrees.items(), key=lambda x: x[1], reverse=True)
+        components = list(nx.connected_components(full_G))
+        components.sort(key=lambda x: len(x), reverse=True)
+        print(f"Number of connected components: {len(components)}")
+        print(f"Largest component size: {len(components[0])} nodes")
+        
+        largest_component = components[0]
+        subgraph = full_G.subgraph(largest_component).copy()
+        
+        degrees = dict(subgraph.degree())
+        start_node = max(degrees, key=degrees.get)
+        print(f"Starting BFS from node {start_node} with degree {degrees[start_node]}")
         
         selected_nodes = set()
-        nodes_per_class = {}
+        queue = [start_node]
+        selected_nodes.add(start_node)
         
-        for node, degree in sorted_nodes:
-            label = int(self.labels[node].item())
-            if label not in nodes_per_class:
-                nodes_per_class[label] = []
-            if len(nodes_per_class[label]) < 5:
-                nodes_per_class[label].append(node)
-                selected_nodes.add(node)
+        class_counts = {}
+        start_label = int(self.labels[start_node].item())
+        class_counts[start_label] = 1
         
-        for label, nodes in nodes_per_class.items():
-            print(f"Class {label}: {len(nodes)} nodes selected")
-        
-        for node in list(selected_nodes):
-            neighbors = list(full_G.neighbors(node))
+        while queue and len(selected_nodes) < 30:
+            current = queue.pop(0)
+            neighbors = list(subgraph.neighbors(current))
+            
             for neighbor in neighbors:
-                if len(selected_nodes) < 30:
-                    selected_nodes.add(neighbor)
+                if neighbor not in selected_nodes and len(selected_nodes) < 30:
+                    neighbor_label = int(self.labels[neighbor].item())
+                    
+                    if neighbor_label not in class_counts:
+                        class_counts[neighbor_label] = 0
+                    
+                    if class_counts[neighbor_label] < 6:
+                        selected_nodes.add(neighbor)
+                        class_counts[neighbor_label] += 1
+                        queue.append(neighbor)
+        
+        print(f"Selected {len(selected_nodes)} nodes using BFS")
+        print(f"Class distribution: {class_counts}")
         
         self.G = nx.Graph()
         for node in selected_nodes:
@@ -103,6 +119,55 @@ class GCNVisualizer:
         
         self.visible_nodes = list(selected_nodes)
         print(f"Subgraph created: {self.G.number_of_nodes()} nodes, {self.G.number_of_edges()} edges")
+        
+        if self.G.number_of_edges() < 10:
+            print("Warning: Too few edges. Trying alternative selection...")
+            self.create_dense_subgraph(full_G)
+    
+    def create_dense_subgraph(self, full_G):
+        print("Creating dense subgraph with alternative method...")
+        
+        degrees = dict(full_G.degree())
+        sorted_nodes = sorted(degrees.items(), key=lambda x: x[1], reverse=True)
+        
+        selected_nodes = set()
+        class_counts = {}
+        
+        for node, degree in sorted_nodes:
+            if degree < 1:
+                continue
+                
+            label = int(self.labels[node].item())
+            if label not in class_counts:
+                class_counts[label] = 0
+            
+            if class_counts[label] < 5:
+                selected_nodes.add(node)
+                class_counts[label] += 1
+            
+            if len(selected_nodes) >= 25:
+                break
+        
+        for node in list(selected_nodes):
+            neighbors = list(full_G.neighbors(node))
+            for neighbor in neighbors:
+                if len(selected_nodes) < 35:
+                    selected_nodes.add(neighbor)
+        
+        print(f"Alternative selection: {len(selected_nodes)} nodes")
+        print(f"Class distribution: {class_counts}")
+        
+        self.G = nx.Graph()
+        for node in selected_nodes:
+            self.G.add_node(node)
+        
+        for u in selected_nodes:
+            for v in selected_nodes:
+                if u < v and full_G.has_edge(u, v):
+                    self.G.add_edge(u, v)
+        
+        self.visible_nodes = list(selected_nodes)
+        print(f"Alternative subgraph: {self.G.number_of_nodes()} nodes, {self.G.number_of_edges()} edges")
     
     def compute_predictions(self):
         print("Computing predictions...")
