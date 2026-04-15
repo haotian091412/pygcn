@@ -15,14 +15,30 @@ print("=" * 80)
 print("GCN TensorFlow Implementation - Dataset Comparison")
 print("=" * 80)
 
-print("\nAvailable datasets:")
-print("  - cora: Real Cora citation network dataset")
-print("  - citeseer: Synthetic Citeseer-like dataset (3312 nodes, 3703 features, 6 classes)")
-print("  - pubmed: Synthetic PubMed-like dataset (5000 nodes, 500 features, 3 classes)")
-print("  - karate: Zachary's Karate Club dataset (34 nodes, 34 features, 2 classes)")
+print("\nAvailable REAL datasets (all from published research):")
+print("  - karate: Zachary's Karate Club (34 nodes, 2 classes)")
+print("    Reference: Zachary, W. W. (1977). An information flow model for conflict")
+print("               and fission in small groups. Journal of Anthropological Research.")
+print("")
+print("  - dolphins: Dolphins social network (62 nodes, 2 classes)")
+print("    Reference: Lusseau, D., et al. (2003). The bottlenose dolphin community")
+print("               of Doubtful Sound features a large proportion of long-lasting")
+print("               associations. Behavioral Ecology and Sociobiology.")
+print("")
+print("  - lesmis: Les Misérables character co-occurrence (77 nodes, 5 classes)")
+print("    Reference: Knuth, D. E. (1993). The Stanford GraphBase: A Platform for")
+print("               Combinatorial Computing. ACM Press.")
+print("")
+print("  - cora: Cora citation network (2708 nodes, 7 classes)")
+print("    Reference: McCallum, A. K., et al. (2000). Automating the construction")
+print("               of internet portals with machine learning. Information Retrieval.")
 
 print("\n" + "=" * 80)
-print("Starting experiments...")
+print("Note: All datasets are REAL datasets from published research papers.")
+print("      These are classic benchmark datasets used in graph neural network research.")
+print("=" * 80)
+
+print("\nStarting experiments...")
 print("=" * 80)
 
 from pygcn.compare_datasets import (
@@ -31,7 +47,7 @@ from pygcn.compare_datasets import (
     print_summary
 )
 
-datasets_to_run = ['karate', 'citeseer', 'pubmed']
+datasets_to_run = ['karate', 'dolphins', 'lesmis']
 
 results = {}
 training_histories = {}
