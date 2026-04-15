@@ -48,26 +48,61 @@ class GCNVisualizer:
             '#9467bd', '#8c564b', '#e377c2'
         ]
         
-        self.create_graph()
+        self.create_representative_subgraph()
         self.compute_predictions()
         self.compute_layout()
         
         print("GCN Visualizer initialized successfully!")
     
-    def create_graph(self):
-        print("Creating graph...")
-        self.G = nx.Graph()
+    def create_representative_subgraph(self):
+        print("Creating representative subgraph...")
         
+        full_G = nx.Graph()
         for idx in self.test_indices:
-            self.G.add_node(int(idx))
+            full_G.add_node(int(idx))
         
         adj_matrix = self.adj.to_dense().numpy()
         for i in self.test_indices:
             for j in self.test_indices:
                 if i < j and adj_matrix[i, j] > 0:
-                    self.G.add_edge(int(i), int(j))
+                    full_G.add_edge(int(i), int(j))
         
-        print(f"Graph created with {self.G.number_of_nodes()} nodes and {self.G.number_of_edges()} edges")
+        print(f"Full test graph: {full_G.number_of_nodes()} nodes, {full_G.number_of_edges()} edges")
+        
+        degrees = dict(full_G.degree())
+        sorted_nodes = sorted(degrees.items(), key=lambda x: x[1], reverse=True)
+        
+        selected_nodes = set()
+        nodes_per_class = {}
+        
+        for node, degree in sorted_nodes:
+            label = int(self.labels[node].item())
+            if label not in nodes_per_class:
+                nodes_per_class[label] = []
+            if len(nodes_per_class[label]) < 5:
+                nodes_per_class[label].append(node)
+                selected_nodes.add(node)
+        
+        for label, nodes in nodes_per_class.items():
+            print(f"Class {label}: {len(nodes)} nodes selected")
+        
+        for node in list(selected_nodes):
+            neighbors = list(full_G.neighbors(node))
+            for neighbor in neighbors:
+                if len(selected_nodes) < 30:
+                    selected_nodes.add(neighbor)
+        
+        self.G = nx.Graph()
+        for node in selected_nodes:
+            self.G.add_node(node)
+        
+        for u in selected_nodes:
+            for v in selected_nodes:
+                if u < v and full_G.has_edge(u, v):
+                    self.G.add_edge(u, v)
+        
+        self.visible_nodes = list(selected_nodes)
+        print(f"Subgraph created: {self.G.number_of_nodes()} nodes, {self.G.number_of_edges()} edges")
     
     def compute_predictions(self):
         print("Computing predictions...")
@@ -75,12 +110,14 @@ class GCNVisualizer:
             self.output = self.model(self.features, self.adj)
             self.preds = self.output.max(1)[1]
             self.node_correct = self.preds.eq(self.labels).numpy()
-            self.test_acc = accuracy(self.output[self.idx_test], self.labels[self.idx_test]).item()
-            print(f"Test set accuracy: {self.test_acc:.4f}")
+            
+            visible_indices = torch.tensor(self.visible_nodes, dtype=torch.long)
+            self.test_acc = accuracy(self.output[visible_indices], self.labels[visible_indices]).item()
+            print(f"Visible nodes accuracy: {self.test_acc:.4f}")
     
     def compute_layout(self):
         print("Computing node layout...")
-        self.pos = nx.spring_layout(self.G, k=0.15, iterations=50, seed=42)
+        self.pos = nx.spring_layout(self.G, k=0.3, iterations=100, seed=42)
         
         min_x = min(p[0] for p in self.pos.values())
         max_x = max(p[0] for p in self.pos.values())
@@ -88,9 +125,15 @@ class GCNVisualizer:
         max_y = max(p[1] for p in self.pos.values())
         
         for node in self.pos:
-            x = (self.pos[node][0] - min_x) / (max_x - min_x) * 800 + 100
-            y = (self.pos[node][1] - min_y) / (max_y - min_y) * 600 + 100
+            x = (self.pos[node][0] - min_x) / (max_x - min_x) * 700 + 150
+            y = (self.pos[node][1] - min_y) / (max_y - min_y) * 500 + 150
             self.pos[node] = np.array([x, y])
+    
+    def get_edge_id(self, u, v):
+        if u < v:
+            return f"{u}-{v}"
+        else:
+            return f"{v}-{u}"
     
     def get_graph_data(self):
         nodes = []
@@ -123,11 +166,12 @@ class GCNVisualizer:
             })
         
         for edge in self.G.edges():
+            u, v = edge
             edges.append({
                 'data': {
-                    'id': f"{edge[0]}-{edge[1]}",
-                    'source': str(edge[0]),
-                    'target': str(edge[1])
+                    'id': self.get_edge_id(u, v),
+                    'source': str(u),
+                    'target': str(v)
                 }
             })
         
@@ -146,6 +190,9 @@ class GCNVisualizer:
         if source == target:
             return {'success': False, 'message': 'Cannot add edge to self'}
         
+        if source not in self.visible_nodes or target not in self.visible_nodes:
+            return {'success': False, 'message': 'One or both nodes are not visible'}
+        
         if self.G.has_edge(source, target):
             return {'success': False, 'message': 'Edge already exists'}
         
@@ -156,23 +203,34 @@ class GCNVisualizer:
         return {
             'success': True,
             'message': f'Added edge: {source} - {target}',
-            'test_acc': round(self.test_acc, 4)
+            'test_acc': round(self.test_acc, 4),
+            'edge_id': self.get_edge_id(source, target)
         }
     
     def remove_edge(self, edge_id):
+        print(f"Attempting to remove edge: {edge_id}")
+        
         parts = edge_id.split('-')
         if len(parts) != 2:
-            return {'success': False, 'message': 'Invalid edge ID'}
+            return {'success': False, 'message': f'Invalid edge ID format: {edge_id}'}
         
-        source = int(parts[0])
-        target = int(parts[1])
+        try:
+            source = int(parts[0])
+            target = int(parts[1])
+        except ValueError:
+            return {'success': False, 'message': f'Invalid node IDs in edge: {edge_id}'}
+        
+        print(f"Parsed edge: {source} - {target}")
+        print(f"Current edges: {list(self.G.edges())}")
         
         if not self.G.has_edge(source, target):
-            return {'success': False, 'message': 'Edge does not exist'}
+            return {'success': False, 'message': f'Edge {source}-{target} does not exist'}
         
         self.G.remove_edge(source, target)
         self.update_adjacency_matrix()
         self.compute_predictions()
+        
+        print(f"Successfully removed edge: {source} - {target}")
         
         return {
             'success': True,
@@ -192,12 +250,10 @@ class GCNVisualizer:
         
         for i in self.test_indices:
             for j in self.test_indices:
-                if self.G.has_edge(int(i), int(j)):
-                    adj[i, j] = 1.0
-                    adj[j, i] = 1.0
-                else:
-                    adj[i, j] = 0.0
-                    adj[j, i] = 0.0
+                if i in self.visible_nodes and j in self.visible_nodes:
+                    if self.G.has_edge(int(i), int(j)):
+                        adj[i, j] = 1.0
+                        adj[j, i] = 1.0
         
         adj = normalize(adj + sp.eye(adj.shape[0]))
         self.adj = sparse_mx_to_torch_sparse_tensor(adj)
