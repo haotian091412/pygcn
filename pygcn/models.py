@@ -22,7 +22,7 @@ class GCN(Model):
         x = tf.nn.relu(x)
         x = self.dropout(x, training=training)
         x = self.gc2([x, adj])
-        return tf.nn.log_softmax(x, axis=1)
+        return x
 
     def get_config(self):
         config = super(GCN, self).get_config()
@@ -49,8 +49,8 @@ def build_gcn_model(nfeat, nhid, nclass, dropout):
     x = GraphConvolution(nfeat, nhid)([x_input, adj_input])
     x = tf.nn.relu(x)
     x = Dropout(dropout)(x)
-    x = GraphConvolution(nhid, nclass)([x, adj_input])
-    output = tf.nn.log_softmax(x, axis=1)
+    x = GraphConvolution(nhid, nclass)([x_input, adj_input])
+    output = x
 
     model = Model(inputs=[x_input, adj_input], outputs=output)
     return model

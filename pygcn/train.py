@@ -55,7 +55,7 @@ model = GCN(nfeat=features.shape[1],
             dropout=args.dropout)
 
 optimizer = optimizers.Adam(learning_rate=args.lr)
-loss_fn = losses.SparseCategoricalCrossentropy(from_logits=False)
+loss_fn = losses.SparseCategoricalCrossentropy(from_logits=True)
 
 train_loss_history = []
 train_acc_history = []
