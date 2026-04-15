@@ -4,6 +4,7 @@ from __future__ import print_function
 import time
 import argparse
 import numpy as np
+import os
 
 import torch
 import torch.nn.functional as F
@@ -93,6 +94,25 @@ def test():
     print("Test set results:",
           "loss= {:.4f}".format(loss_test.item()),
           "accuracy= {:.4f}".format(acc_test.item()))
+    
+    # Save model and test data for visualization
+    save_dir = os.path.join(os.path.dirname(__file__), '..', 'saved_models')
+    os.makedirs(save_dir, exist_ok=True)
+    
+    # Save model state
+    torch.save(model.state_dict(), os.path.join(save_dir, 'gcn_model.pth'))
+    
+    # Save test data
+    test_data = {
+        'features': features,
+        'adj': adj,
+        'labels': labels,
+        'idx_test': idx_test,
+        'output': output
+    }
+    torch.save(test_data, os.path.join(save_dir, 'test_data.pth'))
+    
+    print("Model and test data saved to:", save_dir)
 
 
 # Train model

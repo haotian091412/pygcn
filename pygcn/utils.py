@@ -1,3 +1,4 @@
+import os
 import numpy as np
 import scipy.sparse as sp
 import torch
@@ -12,10 +13,14 @@ def encode_onehot(labels):
     return labels_onehot
 
 
-def load_data(path="../data/cora/", dataset="cora"):
+def load_data(path=None, dataset="cora"):
     """Load citation network dataset (cora only for now)"""
     print('Loading {} dataset...'.format(dataset))
-
+    
+    if path is None:
+        # Use absolute path relative to this file
+        path = os.path.join(os.path.dirname(__file__), '..', 'data', 'cora/')
+    
     idx_features_labels = np.genfromtxt("{}{}.content".format(path, dataset),
                                         dtype=np.dtype(str))
     features = sp.csr_matrix(idx_features_labels[:, 1:-1], dtype=np.float32)
