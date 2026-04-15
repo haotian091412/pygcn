@@ -27,7 +27,7 @@ parser.add_argument('--hidden', type=int, default=16,
                     help='Number of hidden units.')
 parser.add_argument('--dropout', type=float, default=0.5,
                     help='Dropout rate (1 - keep probability).')
-parser.add_argument('--datasets', type=str, default='cora,citeseer,pubmed,karate',
+parser.add_argument('--datasets', type=str, default='karate,dolphins,lesmis',
                     help='Comma-separated list of datasets to compare')
 
 args = parser.parse_args()
@@ -287,9 +287,9 @@ def print_summary(results):
     print(f"  - Training samples: {min(140, results[best_acc[0]]['n_nodes'] // 10)}")
     
     print(f"\nKey observations:")
-    print("  - Synthetic datasets (citeseer, pubmed) have controlled class separability")
     print("  - Karate Club is very small (34 nodes) but has clear community structure")
-    print("  - Real datasets like Cora have more complex, noisy patterns")
+    print("  - Dolphins network has moderate size (62 nodes) with 2 communities")
+    print("  - Les Misérables has more classes (5) making classification more challenging")
 
 
 if __name__ == '__main__':
