@@ -1,10 +1,16 @@
+import os
 import csv
 import numpy as np
 import torch
 from rdkit import Chem
 from rdkit.Chem import AllChem
+from rdkit import RDLogger
 from torch.utils.data import Dataset, DataLoader
 
+lg = RDLogger.logger()
+lg.setLevel(RDLogger.ERROR)
+
+CACHE_DIR = '/Users/haotianma/Documents/gsb_project/solo/4/pygcn/data/cache'
 
 ATOM_TYPES = ['C', 'N', 'O', 'S', 'F', 'Cl', 'Br', 'I', 'P', 'H']
 
@@ -43,7 +49,7 @@ def get_bond_features(bond):
     return np.array(features, dtype=np.float32)
 
 
-def smiles_to_graph(smiles, add_hs=True, use_3d=False):
+def smiles_to_graph(smiles, add_hs=True, use_3d=False, precomputed_coords=None):
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         return None
@@ -52,72 +58,86 @@ def smiles_to_graph(smiles, add_hs=True, use_3d=False):
         mol = Chem.AddHs(mol)
     
     num_atoms = mol.GetNumAtoms()
-    coords_generated = False
-    conf = None
-    
-    if use_3d:
-        try:
-            params = AllChem.ETKDGv3()
-            params.randomSeed = 42
-            params.useSmallRingTorsions = True
-            exit_code = AllChem.EmbedMolecule(mol, params)
-            if exit_code == 0:
-                try:
-                    AllChem.MMFFOptimizeMolecule(mol)
-                except:
-                    pass
-                if mol.GetNumConformers() > 0:
-                    coords_generated = True
-        except:
-            pass
-        
-        if not coords_generated:
-            try:
-                params = AllChem.ETKDGv2()
-                params.randomSeed = 42
-                exit_code = AllChem.EmbedMolecule(mol, params)
-                if exit_code == 0 and mol.GetNumConformers() > 0:
-                    coords_generated = True
-            except:
-                pass
-        
-        if not coords_generated:
-            try:
-                AllChem.Compute2DCoords(mol)
-                coords_generated = True
-            except:
-                pass
-    else:
-        try:
-            AllChem.Compute2DCoords(mol)
-            coords_generated = True
-        except:
-            pass
     
     atom_features = []
-    coords = []
-    
-    if coords_generated and mol.GetNumConformers() > 0:
-        try:
-            conf = mol.GetConformer()
-            for i in range(num_atoms):
-                atom = mol.GetAtomWithIdx(i)
-                atom_features.append(get_atom_features(atom))
-                pos = conf.GetAtomPosition(i)
-                coords.append([pos.x, pos.y, pos.z])
-        except:
-            coords_generated = False
-    
-    if not coords_generated or conf is None:
-        atom_features = []
-        coords = []
-        for i in range(num_atoms):
-            atom = mol.GetAtomWithIdx(i)
-            atom_features.append(get_atom_features(atom))
-            coords.append([0.0, 0.0, 0.0])
-    
+    for i in range(num_atoms):
+        atom = mol.GetAtomWithIdx(i)
+        atom_features.append(get_atom_features(atom))
     atom_features = np.array(atom_features)
-    coords = np.array(coords, dtype=np.float32)
+    
+    if precomputed_coords is not None:
+        coords = precomputed_coords
+    else:
+        coords_generated = False
+        coords = None
+        
+        if use_3d:
+            try:
+                params = AllChem.ETKDGv3()
+                params.randomSeed = 42
+                params.useSmallRingTorsions = True
+                exit_code = AllChem.EmbedMolecule(mol, params)
+                if exit_code == 0:
+                    try:
+                        AllChem.MMFFOptimizeMolecule(mol)
+                    except:
+                        pass
+                    if mol.GetNumConformers() > 0:
+                        conf = mol.GetConformer()
+                        coords = []
+                        for i in range(num_atoms):
+                            pos = conf.GetAtomPosition(i)
+                            coords.append([pos.x, pos.y, pos.z])
+                        coords = np.array(coords, dtype=np.float32)
+                        coords_generated = True
+            except:
+                pass
+            
+            if not coords_generated:
+                try:
+                    params = AllChem.ETKDGv2()
+                    params.randomSeed = 42
+                    exit_code = AllChem.EmbedMolecule(mol, params)
+                    if exit_code == 0 and mol.GetNumConformers() > 0:
+                        conf = mol.GetConformer()
+                        coords = []
+                        for i in range(num_atoms):
+                            pos = conf.GetAtomPosition(i)
+                            coords.append([pos.x, pos.y, pos.z])
+                        coords = np.array(coords, dtype=np.float32)
+                        coords_generated = True
+                except:
+                    pass
+            
+            if not coords_generated:
+                try:
+                    AllChem.Compute2DCoords(mol)
+                    if mol.GetNumConformers() > 0:
+                        conf = mol.GetConformer()
+                        coords = []
+                        for i in range(num_atoms):
+                            pos = conf.GetAtomPosition(i)
+                            coords.append([pos.x, pos.y, pos.z])
+                        coords = np.array(coords, dtype=np.float32)
+                        coords_generated = True
+                except:
+                    pass
+        else:
+            try:
+                AllChem.Compute2DCoords(mol)
+                if mol.GetNumConformers() > 0:
+                    conf = mol.GetConformer()
+                    coords = []
+                    for i in range(num_atoms):
+                        pos = conf.GetAtomPosition(i)
+                        coords.append([pos.x, pos.y, pos.z])
+                    coords = np.array(coords, dtype=np.float32)
+                    coords_generated = True
+            except:
+                pass
+        
+        if coords is None:
+            coords = np.zeros((num_atoms, 3), dtype=np.float32)
     
     edge_index = []
     edge_attr = []
@@ -144,6 +164,64 @@ def smiles_to_graph(smiles, add_hs=True, use_3d=False):
         'edge_attr': edge_attr,
         'num_atoms': num_atoms
     }
+
+
+def load_cached_coords(dataset_name):
+    cache_file = os.path.join(CACHE_DIR, f'{dataset_name}_3d_coords.npz')
+    if not os.path.exists(cache_file):
+        return None
+    
+    data = np.load(cache_file, allow_pickle=True)
+    return {
+        'smiles': data['smiles'],
+        'labels': data['labels'],
+        'coords': data['coords'],
+        'train_indices': data['train_indices'],
+        'val_indices': data['val_indices'],
+        'test_indices': data['test_indices']
+    }
+
+
+class CachedMoleculeDataset(Dataset):
+    def __init__(self, dataset_name, split='train', task_type='classification'):
+        self.task_type = task_type
+        self.split = split
+        
+        self.cache_data = load_cached_coords(dataset_name)
+        if self.cache_data is None:
+            raise ValueError(f"Cache not found for {dataset_name}. Please run precompute_3d_coords.py first.")
+        
+        if split == 'train':
+            self.indices = self.cache_data['train_indices']
+        elif split == 'val':
+            self.indices = self.cache_data['val_indices']
+        elif split == 'test':
+            self.indices = self.cache_data['test_indices']
+        else:
+            raise ValueError(f"Unknown split: {split}")
+    
+    def __len__(self):
+        return len(self.indices)
+    
+    def __getitem__(self, idx):
+        actual_idx = self.indices[idx]
+        smiles = self.cache_data['smiles'][actual_idx]
+        label = self.cache_data['labels'][actual_idx]
+        coords = self.cache_data['coords'][actual_idx]
+        
+        graph = smiles_to_graph(smiles, precomputed_coords=coords)
+        
+        if graph is None:
+            return None
+        
+        return {
+            'x': torch.FloatTensor(graph['x']),
+            'coords': torch.FloatTensor(graph['coords']),
+            'edge_index': torch.LongTensor(graph['edge_index'].T) if len(graph['edge_index']) > 0 else torch.LongTensor(2, 0),
+            'edge_attr': torch.FloatTensor(graph['edge_attr']),
+            'num_atoms': graph['num_atoms'],
+            'label': torch.FloatTensor([label]) if self.task_type == 'regression' else torch.LongTensor([int(label)])
+        }
 
 
 class MoleculeDataset(Dataset):
@@ -219,7 +297,20 @@ def collate_fn(batch):
     }
 
 
-def load_molecule_dataset(dataset_name, split='train', batch_size=32, shuffle=True, use_3d=False):
+def load_molecule_dataset(dataset_name, split='train', batch_size=32, shuffle=True, use_3d=False, use_cache=True):
+    if use_cache and use_3d:
+        if dataset_name == 'bbbp':
+            task_type = 'classification'
+        else:
+            task_type = 'regression'
+        
+        try:
+            dataset = CachedMoleculeDataset(dataset_name, split=split, task_type=task_type)
+            dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, collate_fn=collate_fn)
+            return dataloader
+        except:
+            pass
+    
     data_path = f'/Users/haotianma/Documents/gsb_project/solo/4/pygcn/data/molecules/{dataset_name}_{split}.csv'
     
     if dataset_name == 'bbbp':
