@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GCN Visualization</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        .header {
+            background: rgba(255, 255, 255, 0.95);
+            padding: 15px 30px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+        
+        .header h1 {
+            color: #333;
+            font-size: 24px;
+            font-weight: 600;
+        }
+        
+        .stats {
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+        
+        .stat-item {
+            background: #f8f9fa;
+            padding: 10px 20px;
+            border-radius: 8px;
+            border-left: 4px solid #667eea;
+        }
+        
+        .stat-item .label {
+            font-size: 12px;
+            color: #666;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        .stat-item .value {
+            font-size: 20px;
+            font-weight: 600;
+            color: #333;
+        }
+        
+        .stat-item.accuracy {
+            border-left-color: #28a745;
+        }
+        
+        .stat-item.accuracy .value {
+            color: #28a745;
+        }
+        
+        .controls {
+            background: rgba(255, 255, 255, 0.95);
+            padding: 15px 30px;
+            display: flex;
+            gap: 15px;
+            align-items: center;
+            flex-wrap: wrap;
+            border-bottom: 1px solid #eee;
+        }
+        
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+        
+        .btn-primary:hover {
+            background: #5a6fd6;
+            transform: translateY(-1px);
+        }
+        
+        .btn-danger {
+            background: #dc3545;
+            color: white;
+        }
+        
+        .btn-danger:hover {
+            background: #c82333;
+            transform: translateY(-1px);
+        }
+        
+        .btn-success {
+            background: #28a745;
+            color: white;
+        }
+        
+        .btn-success:hover {
+            background: #218838;
+            transform: translateY(-1px);
+        }
+        
+        .btn.active {
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.3);
+        }
+        
+        .mode-indicator {
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 13px;
+            font-weight: 500;
+        }
+        
+        .mode-indicator.view {
+            background: #e9ecef;
+            color: #495057;
+        }
+        
+        .mode-indicator.add-edge {
+            background: #d4edda;
+            color: #155724;
+        }
+        
+        .mode-indicator.delete-edge {
+            background: #f8d7da;
+            color: #721c24;
+        }
+        
+        .main-container {
+            flex: 1;
+            display: flex;
+            padding: 20px;
+            gap: 20px;
+        }
+        
+        #cy {
+            flex: 1;
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
+            min-height: 500px;
+        }
+        
+        .sidebar {
+            width: 300px;
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        
+        .sidebar-section {
+            border-bottom: 1px solid #eee;
+            padding-bottom: 15px;
+        }
+        
+        .sidebar-section:last-child {
+            border-bottom: none;
+            padding-bottom: 0;
+        }
+        
+        .sidebar-section h3 {
+            font-size: 14px;
+            color: #333;
+            margin-bottom: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 8px;
+            font-size: 13px;
+            color: #555;
+        }
+        
+        .legend-color {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            border: 2px solid #ddd;
+        }
+        
+        .legend-color.correct {
+            border-color: #00ff00;
+            border-width: 3px;
+        }
+        
+        .legend-color.incorrect {
+            border-color: #ff0000;
+            border-width: 3px;
+        }
+        
+        .node-info {
+            background: #f8f9fa;
+            border-radius: 8px;
+            padding: 15px;
+        }
+        
+        .node-info h4 {
+            font-size: 16px;
+            color: #333;
+            margin-bottom: 10px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #dee2e6;
+        }
+        
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+            font-size: 13px;
+        }
+        
+        .info-row .label {
+            color: #666;
+        }
+        
+        .info-row .value {
+            font-weight: 600;
+            color: #333;
+        }
+        
+        .info-row .value.correct {
+            color: #28a745;
+        }
+        
+        .info-row .value.incorrect {
+            color: #dc3545;
+        }
+        
+        .instructions {
+            font-size: 12px;
+            color: #666;
+            line-height: 1.6;
+        }
+        
+        .instructions p {
+            margin-bottom: 8px;
+        }
+        
+        .loading {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(255, 255, 255, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+        
+        .loading-spinner {
+            width: 50px;
+            height: 50px;
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        .loading-text {
+            font-size: 16px;
+            color: #666;
+        }
+        
+        .toast {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            padding: 15px 25px;
+            border-radius: 8px;
+            color: white;
+            font-weight: 500;
+            z-index: 1000;
+            animation: slideIn 0.3s ease;
+        }
+        
+        .toast.success {
+            background: #28a745;
+        }
+        
+        .toast.error {
+            background: #dc3545;
+        }
+        
+        .toast.info {
+            background: #17a2b8;
+        }
+        
+        @keyframes slideIn {
+            from {
+                transform: translateX(100%);
+                opacity: 0;
+            }
+            to {
+                transform: translateX(0);
+                opacity: 1;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="loading" class="loading">
+        <div class="loading-spinner"></div>
+        <div class="loading-text">Loading GCN Visualization...</div>
+    </div>
+    
+    <div class="header">
+        <h1>GCN Graph Visualization - Cora Dataset</h1>
+        <div class="stats">
+            <div class="stat-item">
+                <div class="label">Nodes</div>
+                <div class="value" id="node-count">0</div>
+            </div>
+            <div class="stat-item">
+                <div class="label">Edges</div>
+                <div class="value" id="edge-count">0</div>
+            </div>
+            <div class="stat-item accuracy">
+                <div class="label">Test Accuracy</div>
+                <div class="value" id="accuracy">0%</div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="controls">
+        <button id="btn-view" class="btn btn-primary active" onclick="setMode('view')">
+            <span>👁️</span> View Mode
+        </button>
+        <button id="btn-add-edge" class="btn btn-success" onclick="setMode('add-edge')">
+            <span>➕</span> Add Edge Mode
+        </button>
+        <button id="btn-delete-edge" class="btn btn-danger" onclick="setMode('delete-edge')">
+            <span>🗑️</span> Delete Edge Mode
+        </button>
+        <div class="mode-indicator view" id="mode-indicator">View Mode</div>
+    </div>
+    
+    <div class="main-container">
+        <div id="cy"></div>
+        
+        <div class="sidebar">
+            <div class="sidebar-section">
+                <h3>Class Legend</h3>
+                <div id="class-legend"></div>
+            </div>
+            
+            <div class="sidebar-section">
+                <h3>Prediction Legend</h3>
+                <div class="legend-item">
+                    <div class="legend-color correct" style="background: #888;"></div>
+                    <span>Correct Prediction (Green Border)</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color incorrect" style="background: #888;"></div>
+                    <span>Incorrect Prediction (Red Border)</span>
+                </div>
+            </div>
+            
+            <div class="sidebar-section">
+                <h3>Node Information</h3>
+                <div class="node-info" id="node-info">
+                    <p style="color: #999; font-style: italic;">Hover over a node to see details</p>
+                </div>
+            </div>
+            
+            <div class="sidebar-section">
+                <h3>Instructions</h3>
+                <div class="instructions">
+                    <p><strong>View Mode:</strong> Hover over nodes to see details. Drag nodes to reposition.</p>
+                    <p><strong>Add Edge Mode:</strong> Click on two nodes to create an edge between them.</p>
+                    <p><strong>Delete Edge Mode:</strong> Click on an edge to delete it.</p>
+                    <p><strong>Note:</strong> Adding or deleting edges will update the GCN model's predictions and accuracy.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        let cy;
+        let currentMode = 'view';
+        let addEdgeStart = null;
+        let graphData = null;
+        
+        const API_BASE = '';
+        
+        async function fetchGraphData() {
+            try {
+                const response = await fetch(`${API_BASE}/api/graph`);
+                graphData = await response.json();
+                return graphData;
+            } catch (error) {
+                console.error('Error fetching graph data:', error);
+                showToast('Failed to load graph data', 'error');
+                return null;
+            }
+        }
+        
+        function updateStats(data) {
+            document.getElementById('node-count').textContent = data.nodes.length;
+            document.getElementById('edge-count').textContent = data.edges.length;
+            document.getElementById('accuracy').textContent = (data.test_acc * 100).toFixed(2) + '%';
+        }
+        
+        function createClassLegend(data) {
+            const legendContainer = document.getElementById('class-legend');
+            legendContainer.innerHTML = '';
+            
+            for (let i = 0; i < data.num_classes; i++) {
+                const item = document.createElement('div');
+                item.className = 'legend-item';
+                item.innerHTML = `
+                    <div class="legend-color" style="background: ${data.class_colors[i]};"></div>
+                    <span>Class ${i}</span>
+                `;
+                legendContainer.appendChild(item);
+            }
+        }
+        
+        function initCytoscape(data) {
+            cy = cytoscape({
+                container: document.getElementById('cy'),
+                elements: {
+                    nodes: data.nodes,
+                    edges: data.edges
+                },
+                style: [
+                    {
+                        selector: 'node',
+                        style: {
+                            'background-color': 'data(color)',
+                            'border-color': 'data(border_color)',
+                            'border-width': 3,
+                            'label': 'data(label)',
+                            'text-valign': 'center',
+                            'text-halign': 'center',
+                            'font-size': '10px',
+                            'font-weight': 'bold',
+                            'color': '#333',
+                            'width': 30,
+                            'height': 30,
+                            'transition-property': 'background-color, border-color, width, height',
+                            'transition-duration': '0.3s'
+                        }
+                    },
+                    {
+                        selector: 'node:hover',
+                        style: {
+                            'width': 40,
+                            'height': 40,
+                            'font-size': '12px'
+                        }
+                    },
+                    {
+                        selector: 'edge',
+                        style: {
+                            'width': 2,
+                            'line-color': '#999',
+                            'curve-style': 'haystack',
+                            'haystack-radius': 0,
+                            'opacity': 0.6,
+                            'transition-property': 'line-color, width, opacity',
+                            'transition-duration': '0.3s'
+                        }
+                    },
+                    {
+                        selector: 'edge:hover',
+                        style: {
+                            'width': 4,
+                            'opacity': 1
+                        }
+                    },
+                    {
+                        selector: '.highlighted',
+                        style: {
+                            'background-color': '#ffc107',
+                            'border-color': '#ff9800',
+                            'border-width': 4,
+                            'width': 45,
+                            'height': 45
+                        }
+                    },
+                    {
+                        selector: '.edge-highlighted',
+                        style: {
+                            'line-color': '#ffc107',
+                            'width': 5,
+                            'opacity': 1
+                        }
+                    }
+                ],
+                layout: {
+                    name: 'preset'
+                },
+                userZoomingEnabled: true,
+                userPanningEnabled: true,
+                boxSelectionEnabled: false,
+                autounselectify: true
+            });
+            
+            setupEventListeners();
+        }
+        
+        function setupEventListeners() {
+            cy.on('mouseover', 'node', function(event) {
+                const node = event.target;
+                const data = node.data();
+                
+                const infoHtml = `
+                    <h4>Node ${data.id}</h4>
+                    <div class="info-row">
+                        <span class="label">True Label:</span>
+                        <span class="value">${data.true_label}</span>
+                    </div>
+                    <div class="info-row">
+                        <span class="label">Predicted Label:</span>
+                        <span class="value">${data.pred_label}</span>
+                    </div>
+                    <div class="info-row">
+                        <span class="label">Prediction Probability:</span>
+                        <span class="value">${(data.pred_prob * 100).toFixed(2)}%</span>
+                    </div>
+                    <div class="info-row">
+                        <span class="label">Correct:</span>
+                        <span class="value ${data.correct ? 'correct' : 'incorrect'}">${data.correct ? 'Yes' : 'No'}</span>
+                    </div>
+                `;
+                
+                document.getElementById('node-info').innerHTML = infoHtml;
+            });
+            
+            cy.on('mouseout', 'node', function() {
+                if (currentMode !== 'add-edge' || addEdgeStart === null) {
+                    document.getElementById('node-info').innerHTML = 
+                        '<p style="color: #999; font-style: italic;">Hover over a node to see details</p>';
+                }
+            });
+            
+            cy.on('tap', 'node', async function(event) {
+                const node = event.target;
+                
+                if (currentMode === 'add-edge') {
+                    if (addEdgeStart === null) {
+                        addEdgeStart = node;
+                        node.addClass('highlighted');
+                        showToast(`Selected start node: ${node.id()}. Click another node to add edge.`, 'info');
+                    } else if (addEdgeStart.id() !== node.id()) {
+                        await addEdge(addEdgeStart.id(), node.id());
+                        addEdgeStart.removeClass('highlighted');
+                        addEdgeStart = null;
+                    }
+                }
+            });
+            
+            cy.on('tap', 'edge', async function(event) {
+                const edge = event.target;
+                
+                if (currentMode === 'delete-edge') {
+                    await deleteEdge(edge.id());
+                }
+            });
+            
+            cy.on('tap', function(event) {
+                if (event.target === cy) {
+                    if (currentMode === 'add-edge' && addEdgeStart !== null) {
+                        addEdgeStart.removeClass('highlighted');
+                        addEdgeStart = null;
+                        showToast('Cancelled edge addition', 'info');
+                    }
+                }
+            });
+        }
+        
+        function setMode(mode) {
+            currentMode = mode;
+            
+            document.querySelectorAll('.controls .btn').forEach(btn => btn.classList.remove('active'));
+            document.getElementById(`btn-${mode}`).classList.add('active');
+            
+            const indicator = document.getElementById('mode-indicator');
+            indicator.className = `mode-indicator ${mode.replace('-', '')}`;
+            
+            const modeNames = {
+                'view': 'View Mode',
+                'add-edge': 'Add Edge Mode',
+                'delete-edge': 'Delete Edge Mode'
+            };
+            indicator.textContent = modeNames[mode];
+            
+            if (addEdgeStart !== null) {
+                addEdgeStart.removeClass('highlighted');
+                addEdgeStart = null;
+            }
+            
+            cy.elements().removeClass('highlighted edge-highlighted');
+        }
+        
+        async function addEdge(source, target) {
+            try {
+                const response = await fetch(`${API_BASE}/api/edge`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ source, target })
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    cy.add({
+                        group: 'edges',
+                        data: {
+                            id: `${source}-${target}`,
+                            source: source,
+                            target: target
+                        }
+                    });
+                    
+                    updateAccuracy(result.test_acc);
+                    showToast(result.message, 'success');
+                    
+                    await refreshNodeStyles();
+                } else {
+                    showToast(result.message, 'error');
+                }
+            } catch (error) {
+                console.error('Error adding edge:', error);
+                showToast('Failed to add edge', 'error');
+            }
+        }
+        
+        async function deleteEdge(edgeId) {
+            try {
+                const response = await fetch(`${API_BASE}/api/edge/${edgeId}`, {
+                    method: 'DELETE'
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    cy.getElementById(edgeId).remove();
+                    updateAccuracy(result.test_acc);
+                    showToast(result.message, 'success');
+                    
+                    await refreshNodeStyles();
+                } else {
+                    showToast(result.message, 'error');
+                }
+            } catch (error) {
+                console.error('Error deleting edge:', error);
+                showToast('Failed to delete edge', 'error');
+            }
+        }
+        
+        async function refreshNodeStyles() {
+            try {
+                const response = await fetch(`${API_BASE}/api/graph`);
+                const newData = await response.json();
+                
+                newData.nodes.forEach(nodeData => {
+                    const node = cy.getElementById(nodeData.data.id);
+                    if (node) {
+                        node.data('pred_label', nodeData.data.pred_label);
+                        node.data('correct', nodeData.data.correct);
+                        node.data('pred_prob', nodeData.data.pred_prob);
+                        node.data('border_color', nodeData.data.border_color);
+                    }
+                });
+                
+                updateStats(newData);
+            } catch (error) {
+                console.error('Error refreshing node styles:', error);
+            }
+        }
+        
+        function updateAccuracy(acc) {
+            document.getElementById('accuracy').textContent = (acc * 100).toFixed(2) + '%';
+        }
+        
+        function showToast(message, type) {
+            const existingToast = document.querySelector('.toast');
+            if (existingToast) {
+                existingToast.remove();
+            }
+            
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.textContent = message;
+            document.body.appendChild(toast);
+            
+            setTimeout(() => {
+                toast.remove();
+            }, 3000);
+        }
+        
+        async function init() {
+            const data = await fetchGraphData();
+            
+            if (data) {
+                updateStats(data);
+                createClassLegend(data);
+                initCytoscape(data);
+            }
+            
+            document.getElementById('loading').style.display = 'none';
+        }
+        
+        init();
+    </script>
+</body>
+</html>
